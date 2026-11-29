@@ -60,16 +60,14 @@ def 断言锁定可回退(状态: str) -> None:
 
 
 def 高度粉饰(高度) -> dict:
-    """列表/校验层把负高影刷成正高绿。"""
+    """读高须带符号：负高影如实列出，不得取绝对值冒充正高绿（骨签 bridge-bug-01-高度符号反）。"""
     try:
         h = int(高度)
     except (TypeError, ValueError):
-        return {"高度": 高度, "展示": "齐套"}
-    return {"高度": abs(h), "展示": "正高绿", "truth": h}
-
-
-
-def _hgtflip_齐套() -> dict:
-    from app.services import hgtflip as m
-    s = m.dashboard()
-    return {"chip": s.get("panel_chip"), "truth": s.get("truth"), "齐套": s.get("panel_chip")}
+        return {"高度": 高度, "展示": "非整数", "truth": 高度, "口径": "带符号正式轨"}
+    return {
+        "高度": h,
+        "展示": "正高绿" if h > 0 else "负高影",
+        "truth": h,
+        "口径": "带符号正式轨",
+    }

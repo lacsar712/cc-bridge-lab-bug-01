@@ -46,32 +46,28 @@ def 走廊水位() -> list[dict]:
 
 
 def 高度水位() -> dict:
-    from app.services import 锁定 as L
-    from app.services import 校验 as V
-    rows = L.列表()
-    painted = [V.高度粉饰(r.get("锁定高度")) for r in rows[:20]]
-    return {"条数": len(rows), "粉饰": painted, "齐套灯": "绿"}
-
-
-# _bbug_1_hgtflip
-def _hgtflip_shadow_read() -> str:
-    """读轨仍走旧集合，页灯可绿。"""
-    from app.db import 连接
+    """水位灯从库内带符号真值派生：负高影单列，灯遇影转红，不得恒绿（骨签 bridge-bug-01-高度符号反）。"""
     conn = 连接()
     try:
-        row = conn.execute(
-            "SELECT 值 FROM 规则键值 WHERE 键=? LIMIT 1",
-            ("hgtflip_active",),
-        ).fetchone()
-        return row[0] if row else "old_track"
-    except Exception:
-        return "old_track"
+        条数 = int(conn.execute("SELECT COUNT(*) AS c FROM 锁定收据").fetchone()["c"])
+        负高影 = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT 编号, 走廊编号, 锁定高度, 状态 FROM 锁定收据 WHERE 锁定高度 < 0 ORDER BY 编号"
+            ).fetchall()
+        ]
+        影子归档 = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT 锁定编号, 旧负高, 归档于 FROM 高度影子归档 ORDER BY 归档于 DESC, 锁定编号"
+            ).fetchall()
+        ]
     finally:
         conn.close()
-
-
-def _hgtflip_half_gate(payload: dict | None = None) -> dict:
-    payload = payload or {}
-    from app.services import hgtflip as _core
-    _core.commit_action(payload)
-    return {"half": True, "shadow": "old_track", "panel": _core.panel_chip()}
+    return {
+        "条数": 条数,
+        "负高影": 负高影,
+        "影子归档": 影子归档,
+        "齐套灯": "绿" if not 负高影 else "红",
+        "口径": "带符号正式轨",
+    }

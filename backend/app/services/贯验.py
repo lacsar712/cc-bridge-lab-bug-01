@@ -12,7 +12,7 @@ from app.services.时间 import 今日, 此刻
 def 列表() -> list[dict]:
     conn = 连接()
     try:
-        return [dict(r) for r in conn.execute("SELECT * FROM 贯验报告 ORDER BY 生成于 DESC").fetchall()]
+        return [_附精度(dict(r)) for r in conn.execute("SELECT * FROM 贯验报告 ORDER BY 生成于 DESC").fetchall()]
     finally:
         conn.close()
 
@@ -23,9 +23,20 @@ def 取(编号: str) -> dict:
         row = conn.execute("SELECT * FROM 贯验报告 WHERE 编号=?", (编号,)).fetchone()
         if not row:
             raise ValueError(f"贯验报告不存在：{编号}")
-        return dict(row)
+        return _附精度(dict(row))
     finally:
         conn.close()
+
+
+def _差额精度(锁定合计: float, 铸入合计: float, 回退合计: float, 差额: float) -> str:
+    """差额保留 6 位小数：超出浮差噪声的舍入即精度被截，贯验卡须看得出。"""
+    原始 = 锁定合计 - 铸入合计 - 回退合计
+    return "被截" if abs(原始 - 差额) > 5e-7 else "完整"
+
+
+def _附精度(row: dict) -> dict:
+    row["差额精度"] = _差额精度(row["锁定合计"], row["铸入合计"], row["回退合计"], row["差额"])
+    return row
 
 
 def _合计(conn, 走廊编号: str) -> tuple[float, float, float]:
@@ -89,6 +100,7 @@ def 预览(走廊编号: str) -> dict:
         "铸入合计": mint_s,
         "回退合计": refund_s,
         "差额": 差额,
+        "差额精度": _差额精度(lock_s, mint_s, refund_s, 差额),
         "结论": "对齐" if abs(差额) <= 公差 else "落差",
         "公差": 公差,
     }

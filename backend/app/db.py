@@ -118,6 +118,16 @@ CREATE TABLE IF NOT EXISTS 装载批 (
   状态 TEXT NOT NULL,
   装载于 TEXT NOT NULL
 );
+
+-- 骨签 bridge-bug-01-高度符号反：符号反写的负高遗产沉只读影子归档（首写定局，拒回刷）
+CREATE TABLE IF NOT EXISTS 高度影子归档 (
+  锁定编号 TEXT PRIMARY KEY,
+  旧负高 INTEGER NOT NULL,
+  归档于 TEXT NOT NULL
+);
+
+-- 同哈希幂等结构化：双写不得互盖落两条
+CREATE UNIQUE INDEX IF NOT EXISTS idx_锁定收据_源哈希 ON 锁定收据(源交易哈希);
 """
 
 

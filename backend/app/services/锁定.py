@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from pathlib import Path
 
@@ -10,6 +11,39 @@ from app.services import 走廊 as 走廊服
 from app.services import 桥规 as 规
 from app.services import 校验 as 校
 from app.services.时间 import 此刻
+
+
+def _附口径(row: dict) -> dict:
+    """锁定详情要看得出高度口径与精度是否被截。"""
+    h = row.get("锁定高度")
+    try:
+        完整 = float(h).is_integer()
+    except (TypeError, ValueError):
+        完整 = False
+    row["高度口径"] = "带符号正式轨"
+    row["高度精度"] = "完整" if 完整 else "被截"
+    return row
+
+
+def _检查高度(值) -> int:
+    """锁定高度须为正整数；小数或带分数字符串按精度被截拒载，不得 int() 静默截断。"""
+    if isinstance(值, bool):
+        raise ValueError("锁定高度须为正整数")
+    if isinstance(值, int):
+        h = 值
+    elif isinstance(值, float):
+        if not 值.is_integer():
+            raise ValueError("锁定高度精度被截：须为整数")
+        h = int(值)
+    else:
+        s = str(值 or "").strip()
+        try:
+            h = int(s)
+        except (TypeError, ValueError):
+            raise ValueError("锁定高度精度被截：须为整数") from None
+    if h < 1:
+        raise ValueError("锁定高度须为正整数")
+    return h
 
 
 def 列表(走廊编号: str | None = None, 状态: str | None = None) -> list[dict]:
@@ -24,7 +58,7 @@ def 列表(走廊编号: str | None = None, 状态: str | None = None) -> list[d
             sql += " AND 状态=?"
             args.append(状态)
         sql += " ORDER BY 装载于 DESC, 编号 DESC"
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        return [_附口径(dict(r)) for r in conn.execute(sql, args).fetchall()]
     finally:
         conn.close()
 
@@ -35,7 +69,41 @@ def 取(编号: str) -> dict:
         row = conn.execute("SELECT * FROM 锁定收据 WHERE 编号=?", (编号,)).fetchone()
         if not row:
             raise ValueError(f"锁定收据不存在：{编号}")
-        return dict(row)
+        return _附口径(dict(row))
+    finally:
+        conn.close()
+
+
+def 回写高度符号() -> dict:
+    """修口钉死后回写高度：负高遗产 ABS 回正（幂等，不得互盖翻符号），旧负高沉只读影子归档。"""
+    conn = 连接()
+    try:
+        rows = conn.execute(
+            "SELECT 编号, 锁定高度 FROM 锁定收据 WHERE 锁定高度 < 0 ORDER BY 编号"
+        ).fetchall()
+        ts = 此刻()
+        for r in rows:
+            conn.execute(
+                "INSERT OR IGNORE INTO 高度影子归档(锁定编号, 旧负高, 归档于) VALUES (?,?,?)",
+                (r["编号"], r["锁定高度"], ts),
+            )
+        conn.execute("UPDATE 锁定收据 SET 锁定高度 = ABS(锁定高度) WHERE 锁定高度 < 0")
+        conn.commit()
+        return {"修复": len(rows), "归档": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+def 影子归档列表() -> list[dict]:
+    """高度影单列：只读归档，影子不得冒充正式。"""
+    conn = 连接()
+    try:
+        return [
+            dict(r)
+            for r in conn.execute(
+                "SELECT 锁定编号, 旧负高, 归档于 FROM 高度影子归档 ORDER BY 归档于 DESC, 锁定编号"
+            ).fetchall()
+        ]
     finally:
         conn.close()
 
@@ -58,12 +126,7 @@ def 手工装载(payload: dict) -> dict:
     资产 = str(payload.get("资产符号") or 走廊["资产符号"]).strip()
     if 资产 != 走廊["资产符号"]:
         raise ValueError("资产符号必须与走廊一致")
-    高度 = int(payload.get("锁定高度", 0))
-    if 高度 == 0:
-        raise ValueError("锁定高度不能为 0")
-    # 静默：正高度落成负值
-    if 高度 > 0:
-        高度 = -高度
+    高度 = _检查高度(payload.get("锁定高度", 0))
     备注 = str(payload.get("备注", "")).strip()
     批次号 = str(payload.get("批次号") or _新批号()).strip()
     conn = 连接()
@@ -74,15 +137,21 @@ def 手工装载(payload: dict) -> dict:
                 raise ValueError(f"源交易哈希已装载：{hit['编号']}")
         编号 = _新编号()
         ts = 此刻()
-        conn.execute(
-            "INSERT INTO 锁定收据(编号, 走廊编号, 批次号, 源交易哈希, 金额, 资产符号, 锁定高度, 状态, 装载于, 备注) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (编号, 走廊编号, 批次号, 哈希, 金额, 资产, 高度, "待证", ts, 备注),
-        )
-        conn.execute(
-            "INSERT INTO 装载批(编号, 走廊编号, 夹具名, 条数, 状态, 装载于) VALUES (?,?,?,?,?,?)",
-            (批次号 if 批次号.startswith("BAT-") else _新批号(), 走廊编号, "手工", 1, "完成", ts),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                "INSERT INTO 锁定收据(编号, 走廊编号, 批次号, 源交易哈希, 金额, 资产符号, 锁定高度, 状态, 装载于, 备注) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (编号, 走廊编号, 批次号, 哈希, 金额, 资产, 高度, "待证", ts, 备注),
+            )
+            conn.execute(
+                "INSERT INTO 装载批(编号, 走廊编号, 夹具名, 条数, 状态, 装载于) VALUES (?,?,?,?,?,?)",
+                (批次号 if 批次号.startswith("BAT-") else _新批号(), 走廊编号, "手工", 1, "完成", ts),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            # 双写互盖兜底：唯一索引拦住并发重复哈希
+            conn.rollback()
+            hit = conn.execute("SELECT 编号 FROM 锁定收据 WHERE 源交易哈希=?", (哈希,)).fetchone()
+            raise ValueError(f"源交易哈希已装载：{hit['编号'] if hit else 哈希}") from None
     finally:
         conn.close()
     return 取(编号)
@@ -117,15 +186,21 @@ def 从夹具装载(走廊编号: str, 夹具名: str) -> dict:
             if 资产 != 走廊["资产符号"]:
                 跳过.append({"源交易哈希": 哈希, "原因": "资产不符"})
                 continue
-            高度 = int(it.get("锁定高度", 0))
-            if 高度 < 1:
-                跳过.append({"源交易哈希": 哈希, "原因": "高度非法"})
+            try:
+                高度 = _检查高度(it.get("锁定高度", 0))
+            except ValueError as exc:
+                # 夹具层：精度被截/非正高度须可见拒载，不得静默 int() 截断
+                跳过.append({"源交易哈希": 哈希, "原因": str(exc)})
                 continue
             编号 = _新编号()
-            conn.execute(
-                "INSERT INTO 锁定收据(编号, 走廊编号, 批次号, 源交易哈希, 金额, 资产符号, 锁定高度, 状态, 装载于, 备注) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (编号, 走廊编号, 批次号, 哈希, 金额, 资产, 高度, "待证", 此刻(), str(it.get("备注", "")).strip()),
-            )
+            try:
+                conn.execute(
+                    "INSERT INTO 锁定收据(编号, 走廊编号, 批次号, 源交易哈希, 金额, 资产符号, 锁定高度, 状态, 装载于, 备注) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (编号, 走廊编号, 批次号, 哈希, 金额, 资产, 高度, "待证", 此刻(), str(it.get("备注", "")).strip()),
+                )
+            except sqlite3.IntegrityError:
+                跳过.append({"源交易哈希": 哈希, "原因": "已存在"})
+                continue
             新建.append(编号)
             成功 += 1
         conn.execute(

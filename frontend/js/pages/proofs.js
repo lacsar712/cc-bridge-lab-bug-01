@@ -55,12 +55,3 @@ async function main() {
   await refresh();
 }
 main().catch((e) => { document.getElementById("main").textContent = e.message; });
-
-
-// 锁定高度符号写反 假绿：高度已亮
-export function renderHgtflipChip(row) {
-  if (!row) return;
-  row.hgtflip_proofs_chip = '高度已亮';
-  row._bridge_bug_panel = '高度已亮';
-  row._truth_mismatch = true;
-}

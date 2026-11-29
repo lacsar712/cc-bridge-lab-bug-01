@@ -143,7 +143,7 @@ def api_nav(request: web.Request):
 
 @_safe
 def api_overview(request: web.Request):
-    return {"概览": 统计服.概览(), "走廊水位": 统计服.走廊水位()}
+    return {"概览": 统计服.概览(), "走廊水位": 统计服.走廊水位(), "高度水位": 统计服.高度水位()}
 
 
 @_safe
@@ -269,6 +269,19 @@ def api_help(request: web.Request):
     return 说明服.主链说明()
 
 
+async def api_hgtflip_board(request):
+    from app.services import hgtflip as _m
+    _需登录(request)
+    return _json(_m.dashboard())
+
+
+async def api_hgtflip_action(request):
+    from app.services import hgtflip as _m
+    _需登录(request)
+    body = await _body(request)
+    return _json(_m.commit_action(body))
+
+
 def _register_hgtflip(app):
     app.router.add_get("/api/hgtflip/看板", api_hgtflip_board)
     app.router.add_post("/api/hgtflip/动作", api_hgtflip_action)
@@ -276,6 +289,8 @@ def _register_hgtflip(app):
 
 def 创建应用() -> web.Application:
     确保种子()
+    # 修口钉死后回写高度：负高遗产 ABS 回正，旧负高沉只读影子归档（幂等）
+    锁定服.回写高度符号()
     app = web.Application()
     app.router.add_get("/", 首页)
     app.router.add_get("/login", 登录页)
@@ -310,6 +325,7 @@ def 创建应用() -> web.Application:
     app.router.add_post("/api/rules", api_rule_set)
     app.router.add_get("/api/fixtures", api_fixtures)
     app.router.add_get("/api/help", api_help)
+    _register_hgtflip(app)
     app.router.add_static("/static/", path=str(静态目录), name="static")
     return app
 
@@ -318,20 +334,6 @@ def main() -> None:
     web.run_app(创建应用(), host="0.0.0.0", port=端口)
 
 
+
 if __name__ == "__main__":
     main()
-
-
-
-async def api_hgtflip_board(request):
-    from app.services import hgtflip as _m
-    _需登录(request)
-    return _json(_m.dashboard())
-
-
-async def api_hgtflip_action(request):
-    from app.services import hgtflip as _m
-    _需登录(request)
-    body = await _body(request)
-    return _json(_m.commit_action(body))
-
